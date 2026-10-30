@@ -1,12 +1,13 @@
-/* rtsp — 도킹형 플로팅 RTSP 플레이어. 백엔드 fMP4 remux → MSE. 드래그/리사이즈, PiP·팝업 분리, 설정 저장.
+/* rtsp — 도킹형 플로팅 RTSP 플레이어. 백엔드가 띄운 mediamtx 로 RTSP → WebRTC(WHEP). 드래그/리사이즈, PiP·팝업 분리, 설정 저장.
    포인트클라우드 겹치기: 설정에서 클라우드·CameraInfo 토픽을 고르면 TF 로 카메라 frame 에 옮겨 영상 위에 찍는다. */
-import { el } from '../lib/dom.js';
+import { el, post } from '../lib/dom.js';
 import { toast } from '../lib/modal.js';
 import { openStream, decodeCloud, isCloudType } from '../lib/stream.js';
 import { state } from '../lib/state.js';
 import { projectCloud, poseOf, isLinked, rangeColor } from '../lib/project.js';
 
 const OVERLAY_MS = 50;   // 겹치기 다시 그리는 주기
+const ICE_WAIT_MS = 2000;   // ICE 후보 모으기 최대 대기
 
 const CFG = 'rdash.rtsp.cfg';
 let panel = null;   // 싱글톤 — 뷰 전환해도 상주
@@ -25,9 +26,9 @@ export function rtsp() {
 }
 
 function build() {
-  const cfg = Object.assign({ url: 'rtsp://100.88.16.17:8554/scan', presets: [], x: 0, y: 0, w: 420, h: 260, lowLatency: true }, load());
+  const cfg = Object.assign({ url: 'rtsp://100.88.16.17:8554/scan', presets: [], x: 0, y: 0, w: 420, h: 260 }, load());
 
-  // ── MSE 재생 엔진 — 지정한 video 엘리먼트에 스트림을 붙인다(도킹/팝업이 각자 video 소유) ──
+  // ── WebRTC 재생 — 지정한 video 엘리먼트에 스트림을 붙인다(도킹/팝업이 각자 video 소유) ──
   const video = el('video', { autoplay: true, muted: true, playsinline: true, style: 'width:100%;height:100%;background:#000;object-fit:contain;display:block' });
   // PiP 진입 시 도킹 패널을 숨긴다 — 패널을 닫아 video 가 사라지면 PiP 도 멈추므로 아예 못 닫게.
   // 이탈 시 다시 보이고, 멈췄으면 재생 재개.
@@ -35,49 +36,36 @@ function build() {
   video.addEventListener('enterpictureinpicture', () => { if (panel) panel.style.display = 'none'; setTimeout(keepPlaying, 100); });
   video.addEventListener('leavepictureinpicture', () => { if (panel) panel.style.display = ''; setTimeout(keepPlaying, 100); });
   let target = video;   // 현재 재생 대상 (도킹 video 또는 팝업 video)
-  let stream = null, ms = null, sb = null, queue = [];
-  const flush = () => { if (!sb || sb.updating || !queue.length) return; try { sb.appendBuffer(queue.shift()); } catch (_) { queue = []; } };
+  let pc = null;
   const stop = () => {
-    if (stream) { stream.close(); stream = null; }
-    try { if (ms && ms.readyState === 'open') ms.endOfStream(); } catch (_) { /* */ }
-    sb = null; queue = [];
+    if (pc) { pc.close(); pc = null; }
   };
-  const play = (u, vid) => {
+  const play = async (u, vid) => {
     stop();
     if (vid) target = vid;
     u = (u || cfg.url || '').trim();
     if (!u) { toast('RTSP 주소를 입력하세요', 'err'); return; }
     cfg.url = u; save(cfg);
     setStatus('연결 중…');
-    ms = new MediaSource();
-    target.src = URL.createObjectURL(ms);
-    ms.addEventListener('sourceopen', () => {
-      try { sb = ms.addSourceBuffer('video/mp4; codecs="avc1.42E01F"'); } catch (e) { setStatus('코덱 오류: ' + e.message); return; }
-      sb.mode = 'sequence';
-      sb.addEventListener('updateend', () => {
-        flush();
-        if (!target.buffered.length || target.paused) return;
-        const end = target.buffered.end(target.buffered.length - 1);
-        const lag = end - target.currentTime;
-        // 저지연 — 뒤처진 만큼 재생속도로 따라잡고, 크게 밀렸을 때만 점프(잦은 seek 은 PiP 등 별도 렌더를 방해)
-        if (cfg.lowLatency) {
-          if (lag > 1.5) { target.currentTime = end - 0.25; target.playbackRate = 1; }
-          else if (lag > 0.6) target.playbackRate = 1.1;
-          else if (lag < 0.35) target.playbackRate = 1;
-          setStatus(`지연 ${lag.toFixed(1)}s`);
-        } else if (target.playbackRate !== 1) target.playbackRate = 1;
-        const old = target.currentTime - 20;
-        if (!sb.updating && target.buffered.start(0) < old) { try { sb.remove(0, old); } catch (_) { /* */ } }
-      });
-      let first = true;
-      stream = openStream('/rtsp?url=' + encodeURIComponent(u), (data) => {
-        if (!(data instanceof ArrayBuffer)) return;
-        if (first) { first = false; setStatus(''); }
-        queue.push(new Uint8Array(data, 4));
-        flush();
-      });
-    }, { once: true });
-    target.play().catch(() => {});
+    const conn = new RTCPeerConnection();
+    pc = conn;
+    conn.addTransceiver('video', { direction: 'recvonly' });
+    conn.ontrack = (e) => { target.srcObject = e.streams[0]; target.play().catch(() => {}); };
+    conn.onconnectionstatechange = () => {
+      if (conn.connectionState === 'connected') setStatus('');
+      if (conn.connectionState === 'failed') setStatus('연결 실패');
+    };
+    await conn.setLocalDescription(await conn.createOffer());
+    // 후보를 다 모은 뒤 offer 를 한 번에 보낸다(WHEP trickle 없이) — 로컬 후보라 금방 끝난다
+    await new Promise((r) => {
+      conn.onicegatheringstatechange = () => { if (conn.iceGatheringState === 'complete') r(); };
+      if (conn.iceGatheringState === 'complete') r();
+      setTimeout(r, ICE_WAIT_MS);
+    });
+    const r = await post('/api/whep', { url: u, sdp: conn.localDescription.sdp });
+    if (pc !== conn) return;   // 기다리는 사이 다른 주소로 바뀌었다
+    if (!r.sdp) { setStatus('오류: ' + (r.error || '응답 없음')); return; }
+    await conn.setRemoteDescription({ type: 'answer', sdp: r.sdp });
   };
 
   // ── 헤더 (드래그 핸들 + 버튼) ──
@@ -103,9 +91,6 @@ function build() {
     (cfg.presets || []).forEach((p) => presetSel.append(el('option', { value: p }, p)));
   };
   refreshPresets();
-  const lowLat = el('input', { type: 'checkbox' });
-  lowLat.checked = cfg.lowLatency;
-  lowLat.onchange = () => { cfg.lowLatency = lowLat.checked; save(cfg); };
 
   const cfgPanel = el('div', { style: 'display:none;padding:6px;background:var(--card);border-bottom:1px solid var(--line);font-size:11px' },
     el('div', { style: 'display:flex;gap:4px;margin-bottom:4px' },
@@ -114,8 +99,7 @@ function build() {
       el('button', { title: '이 주소를 프리셋에 저장', style: 'font-size:11px', onclick: () => { const u = urlInput.value.trim(); if (u && !cfg.presets.includes(u)) { cfg.presets.push(u); save(cfg); refreshPresets(); toast('프리셋 저장', 'ok'); } } }, '＋')),
     el('div', { style: 'display:flex;align-items:center;gap:6px' },
       presetSel,
-      el('button', { title: '선택 프리셋 삭제', style: 'font-size:11px', onclick: () => { const v = presetSel.value; if (v) { cfg.presets = cfg.presets.filter((p) => p !== v); save(cfg); refreshPresets(); } } }, '－'),
-      el('label', { style: 'margin-left:auto;display:flex;align-items:center;gap:3px;cursor:pointer' }, lowLat, '저지연')));
+      el('button', { title: '선택 프리셋 삭제', style: 'font-size:11px', onclick: () => { const v = presetSel.value; if (v) { cfg.presets = cfg.presets.filter((p) => p !== v); save(cfg); refreshPresets(); } } }, '－')));
   // ── 포인트클라우드 겹치기 설정 — 토픽 목록은 설정을 열 때 새로 채운다 ──
   const cloudSel = el('select', { style: 'font-size:11px;max-width:150px', onchange: () => { cfg.cloud = cloudSel.value; save(cfg); subOverlay(); } });
   const camSel = el('select', { style: 'font-size:11px;max-width:150px', onchange: () => { cfg.caminfo = camSel.value; save(cfg); subOverlay(); } });

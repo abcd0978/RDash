@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { be } from '../ros.js';
 import { streamLines } from '../http.js';
 import { rbRequired, rbTelemetry, rbEcho } from '../telemetry.js';
+import { whep } from '../webrtc.js';
 
 const router = Router();
 
@@ -26,6 +27,8 @@ router.get('/geomstream', needTopic, (req, res) => streamLines(res, be.geomBridg
 router.get('/urdfstream', (req, res) => streamLines(res, be.urdfBridge()));
 router.get('/rosout', needRb, (req, res) => rbEcho(res, '/rosout'));
 router.get('/diagnostics', needRb, (req, res) => rbEcho(res, '/diagnostics'));
+// RTSP 를 WebRTC 로 — 브라우저 offer SDP 를 mediamtx 에 넘기고 answer 를 돌려준다
+router.post('/api/whep', async (req, res) => res.json({ sdp: await whep(req.body.url, req.body.sdp) }));
 // 대역폭 — rosapi 로는 잴 수 없다(메시지 바이트 크기를 모른다). 백엔드 호스트의 ROS CLI 로 잰다.
 router.get('/api/bw', needTopic, (req, res) => streamLines(res, be.bandwidth(req.query.topic)));
 
