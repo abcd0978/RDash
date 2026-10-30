@@ -133,7 +133,7 @@ function build() {
   };
 
   // ── 비디오 영역 + 겹치기 캔버스 + 리사이즈 핸들 ──
-  const ov = el('canvas', { style: 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none' });
+  const ov = el('canvas', { style: 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;background:transparent;border:0;border-radius:0' });   // 전역 canvas 배경이 영상을 덮지 않게
   const vidWrap = el('div', { style: 'position:relative;flex:1;min-height:0;background:#000' }, video, ov);
   let cloud = null, cloudFrame = '', cam = null, tfFrames = {}, ovStreams = [], ovTimer = null;
   const drawOverlay = () => {
