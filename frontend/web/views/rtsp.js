@@ -6,7 +6,7 @@ import { openStream, decodeCloud, isCloudType } from '../lib/stream.js';
 import { state } from '../lib/state.js';
 import { projectCloud, poseOf, isLinked, rangeColor } from '../lib/project.js';
 
-const OVERLAY_MS = 100;   // 겹치기 다시 그리는 주기
+const OVERLAY_MS = 50;   // 겹치기 다시 그리는 주기
 
 const CFG = 'rdash.rtsp.cfg';
 let panel = null;   // 싱글톤 — 뷰 전환해도 상주

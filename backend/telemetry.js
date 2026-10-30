@@ -375,7 +375,7 @@ export function rbCloudOff(topic, sendBin, sendTxt = null) {
     }
     const b = cloudFrame(msg);
     if (b) sendBin(b);
-  }, { throttle_rate: 200, queue_length: 1 });
+  }, { throttle_rate: 50, queue_length: 1 });
   return () => off();
 }
 
