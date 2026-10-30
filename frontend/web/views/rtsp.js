@@ -1,7 +1,12 @@
-/* rtsp — 도킹형 플로팅 RTSP 플레이어. 백엔드 fMP4 remux → MSE. 드래그/리사이즈, PiP·팝업 분리, 설정 저장. */
+/* rtsp — 도킹형 플로팅 RTSP 플레이어. 백엔드 fMP4 remux → MSE. 드래그/리사이즈, PiP·팝업 분리, 설정 저장.
+   포인트클라우드 겹치기: 설정에서 클라우드·CameraInfo 토픽을 고르면 TF 로 카메라 frame 에 옮겨 영상 위에 찍는다. */
 import { el } from '../lib/dom.js';
 import { toast } from '../lib/modal.js';
-import { openStream } from '../lib/stream.js';
+import { openStream, decodeCloud, isCloudType } from '../lib/stream.js';
+import { state } from '../lib/state.js';
+import { projectCloud, poseOf, isLinked, rangeColor } from '../lib/project.js';
+
+const OVERLAY_MS = 100;   // 겹치기 다시 그리는 주기
 
 const CFG = 'rdash.rtsp.cfg';
 let panel = null;   // 싱글톤 — 뷰 전환해도 상주
@@ -86,7 +91,7 @@ function build() {
     btn('⚙', '설정', () => toggleCfg()),
     btn('⧉', 'PiP (다른 앱 위에)', () => { try { video.requestPictureInPicture(); } catch (_) { toast('PiP 미지원 브라우저', 'err'); } }),
     btn('⊞', '새 창으로', () => popOut()),
-    btn('✕', '닫기', () => { stop(); panel.remove(); panel = null; }));
+    btn('✕', '닫기', () => { stop(); stopOverlay(); panel.remove(); panel = null; }));
 
   // ── 설정 패널 ──
   const urlInput = el('input', { value: cfg.url, placeholder: 'rtsp://…', style: 'flex:1;min-width:0;font-size:12px' });
@@ -111,10 +116,72 @@ function build() {
       presetSel,
       el('button', { title: '선택 프리셋 삭제', style: 'font-size:11px', onclick: () => { const v = presetSel.value; if (v) { cfg.presets = cfg.presets.filter((p) => p !== v); save(cfg); refreshPresets(); } } }, '－'),
       el('label', { style: 'margin-left:auto;display:flex;align-items:center;gap:3px;cursor:pointer' }, lowLat, '저지연')));
-  const toggleCfg = () => { cfgPanel.style.display = cfgPanel.style.display === 'none' ? '' : 'none'; };
+  // ── 포인트클라우드 겹치기 설정 — 토픽 목록은 설정을 열 때 새로 채운다 ──
+  const cloudSel = el('select', { style: 'font-size:11px;max-width:150px', onchange: () => { cfg.cloud = cloudSel.value; save(cfg); subOverlay(); } });
+  const camSel = el('select', { style: 'font-size:11px;max-width:150px', onchange: () => { cfg.caminfo = camSel.value; save(cfg); subOverlay(); } });
+  const fillSel = (sel, label, is_match, value) => {
+    sel.innerHTML = '';
+    sel.append(el('option', { value: '' }, label));
+    state.items.filter((i) => i.kind === 'topic' && is_match(i.ty)).forEach((i) => sel.append(el('option', { value: i.name }, i.name)));
+    sel.value = value || '';
+  };
+  cfgPanel.append(el('div', { style: 'display:flex;align-items:center;gap:4px;margin-top:4px' }, '겹치기', cloudSel, camSel));
+  const toggleCfg = () => {
+    fillSel(cloudSel, '(포인트클라우드 끔)', isCloudType, cfg.cloud);
+    fillSel(camSel, '(CameraInfo)', (ty) => /CameraInfo/.test(ty || ''), cfg.caminfo);
+    cfgPanel.style.display = cfgPanel.style.display === 'none' ? '' : 'none';
+  };
 
-  // ── 비디오 영역 + 리사이즈 핸들 ──
-  const vidWrap = el('div', { style: 'position:relative;flex:1;min-height:0;background:#000' }, video);
+  // ── 비디오 영역 + 겹치기 캔버스 + 리사이즈 핸들 ──
+  const ov = el('canvas', { style: 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none' });
+  const vidWrap = el('div', { style: 'position:relative;flex:1;min-height:0;background:#000' }, video, ov);
+  let cloud = null, cloudFrame = '', cam = null, tfFrames = {}, ovStreams = [], ovTimer = null;
+  const drawOverlay = () => {
+    const W = vidWrap.clientWidth, H = vidWrap.clientHeight, vw = video.videoWidth, vh = video.videoHeight;
+    ov.width = W;
+    ov.height = H;
+    const c = ov.getContext('2d');
+    if (!cloud || !cam || !cam.K || cam.K.length !== 9 || !vw) return;
+    const camFrame = cam.frame_id || '';
+    if (!isLinked(tfFrames, cloudFrame, camFrame)) {
+      c.fillStyle = '#e2c85a';
+      c.font = '12px monospace';
+      c.fillText(`TF 없음: ${cloudFrame || '?'} → ${camFrame || '?'}`, 8, 16);
+      return;
+    }
+    // 영상은 object-fit:contain — 화면에 줄어든 배율과 여백, CameraInfo 해상도와 스트림 해상도 차이를 함께 맞춘다
+    const s = Math.min(W / vw, H / vh), ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+    const kx = vw / (cam.width || vw) * s, ky = vh / (cam.height || vh) * s;
+    for (const p of projectCloud(cloud, poseOf(tfFrames, cloudFrame), poseOf(tfFrames, camFrame), cam.K)) {
+      c.fillStyle = rangeColor(p.d);
+      c.beginPath();
+      c.arc(ox + p.u * kx, oy + p.v * ky, 3, 0, 7);
+      c.fill();
+    }
+  };
+  const stopOverlay = () => {
+    ovStreams.forEach((x) => x.close());
+    ovStreams = [];
+    clearInterval(ovTimer);
+    ovTimer = null;
+    cloud = null;
+    cam = null;
+    ov.getContext('2d').clearRect(0, 0, ov.width, ov.height);
+  };
+  const subOverlay = () => {
+    stopOverlay();
+    if (!cfg.cloud || !cfg.caminfo) return;
+    ovStreams.push(openStream('/cloudstream?frame=1&topic=' + encodeURIComponent(cfg.cloud), (d) => {
+      if (typeof d === 'string') {
+        try { cloudFrame = JSON.parse(d).frame || ''; } catch (_) { /* */ }
+        return;
+      }
+      cloud = decodeCloud(d).arr;
+    }));
+    ovStreams.push(openStream('/caminfostream?topic=' + encodeURIComponent(cfg.caminfo), (d) => { try { cam = JSON.parse(d); } catch (_) { /* */ } }));
+    ovStreams.push(openStream('/tfstream', (d) => { try { tfFrames = Object.fromEntries(JSON.parse(d).frames.map((f) => [f.id, f])); } catch (_) { /* */ } }));
+    ovTimer = setInterval(drawOverlay, OVERLAY_MS);
+  };
   const resize = el('div', { style: 'position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,var(--dim) 50%)' });
   vidWrap.append(resize);
 
@@ -127,6 +194,7 @@ function build() {
   resizeDrag(resize, p, (w, h) => { cfg.w = w; cfg.h = h; save(cfg); });
 
   play(cfg.url);
+  subOverlay();
   return p;
 
   // ── 새 창(팝업)으로 분리 → 닫으면 rdash 로 복귀 (video 를 옮기지 않고 각 창에 새 video + 재연결) ──

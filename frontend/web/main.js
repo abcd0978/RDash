@@ -1,7 +1,6 @@
 /* RDash 웹 프론트엔드 — 부트스트랩. 스트림 연결, 툴바/키보드/그래프 팬줌 바인딩, Views 조립. */
 
 import './lib/theme.js';
-import './workspace.js';
 import { $, el, api } from './lib/dom.js';
 import { openStream } from './lib/stream.js';
 import { state } from './lib/state.js';
@@ -11,7 +10,6 @@ import { render, tick, paint, gview, applyGView } from './views/graph.js';
 import { Views } from './views/index.js';
 import { renderValActs } from './panels/value.js';
 
-$('#wsbtn').onclick = () => { if (window.RDWorkspace) window.RDWorkspace.open(); };
 
 Promise.all([api('/api/ver'), api('/api/rosbridge')]).then(([o, r]) => {
   state.ver = o.ver;
@@ -23,13 +21,51 @@ Promise.all([api('/api/ver'), api('/api/rosbridge')]).then(([o, r]) => {
 openStream('/events', (d) => { try { const o = JSON.parse(d); if (o.items) { state.items = o.items; render(); ensureClock(); } } catch (_) { /* */ } });
 
 // ── 툴바 + 키보드 ─────────────────────────────────────────────────────────────
-const TOOLS = [['E', '📈 PlotLab', () => Views.plotlab()], ['H', '🩺 Doctor', () => Views.doctor()], ['K', '📌 Baseline', () => Views.baseline()], ['A', '🔴 Trigger', () => Views.trigger()], ['g', '🎮 Teleop', () => Views.teleop()], ['b', '북마크', () => Views.bookmarks()], ['J', 'Jobs', () => Views.jobs()], ['L', '로그', () => Views.log()], ['v', '진단', () => Views.diag()], ['O', '개요', () => Views.overview()], ['P', '📊 프로세스', () => Views.procmon()], ['M', '🗺 Map', () => Views.map()], ['I', '🖼 Cam', () => Views.image()], ['C', '🧊 3D', () => Views.cloud()], ['t', 'TF', () => Views.tftree()], ['W', '⚙ 오버레이', () => Views.overlays()], ['R', '🔌 rosbridge', () => Views.rosbridge()], ['V', '📺 RTSP', () => Views.rtsp()]];
+// 헤더에는 분류 버튼만 두고, 누르면 그 분류의 기능이 단축키와 함께 펼쳐진다
+const GROUPS = [
+  ['보기', [['I', '🖼 Cam', () => Views.image()], ['V', '📺 RTSP', () => Views.rtsp()], ['C', '🧊 3D', () => Views.cloud()], ['M', '🗺 Map', () => Views.map()], ['t', 'TF', () => Views.tftree()], ['E', '📈 PlotLab', () => Views.plotlab()]]],
+  ['상태', [['O', '개요', () => Views.overview()], ['H', '🩺 Doctor', () => Views.doctor()], ['v', '진단', () => Views.diag()], ['P', '📊 프로세스', () => Views.procmon()], ['L', '로그', () => Views.log()]]],
+  ['기록', [['K', '📌 Baseline', () => Views.baseline()], ['A', '🔴 Trigger', () => Views.trigger()], ['b', '북마크', () => Views.bookmarks()]]],
+  ['조작', [['g', '🎮 Teleop', () => Views.teleop()], ['J', 'Jobs', () => Views.jobs()]]],
+  ['설정', [['W', '⚙ 오버레이', () => Views.overlays()], ['R', '🔌 rosbridge', () => Views.rosbridge()]]],
+];
+const TOOLS = GROUPS.flatMap(([, items]) => items);
+let menu = null;
+const closeMenu = () => {
+  if (menu) {
+    menu.remove();
+    menu = null;
+  }
+};
+const openMenu = (btn, items) => {
+  closeMenu();
+  const r = btn.getBoundingClientRect();
+  menu = el('div', { class: 'tbmenu', style: `left:${r.left}px;top:${r.bottom + 2}px` },
+    ...items.map(([k, label, fn]) => el('button', { onclick: () => { closeMenu(); fn(); } }, el('span', {}, label), el('kbd', {}, k))));
+  document.body.append(menu);
+};
 const tb = $('#toolbar');
-TOOLS.forEach(([k, label, fn]) => tb.append(el('button', { title: k, onclick: fn }, label)));
+GROUPS.forEach(([name, items]) => {
+  const b = el('button', { title: items.map(([k, label]) => `${label} (${k})`).join('\n') }, name + ' ▾');
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const is_open = menu && menu.dataset.group === name;
+    closeMenu();
+    if (!is_open) {
+      openMenu(b, items);
+      menu.dataset.group = name;
+    }
+  };
+  tb.append(b);
+});
+document.addEventListener('mousedown', (e) => {
+  const is_inside = menu && menu.contains(e.target);
+  if (!is_inside && !(e.target.closest && e.target.closest('#toolbar'))) closeMenu();
+});
 
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-  if (e.key === 'Escape') { closeModal(); return; }
+  if (e.key === 'Escape') { closeMenu(); closeModal(); return; }
   const t = TOOLS.find((x) => x[0] === e.key);
   if (t) { t[2](); return; }
   if (!state.selItem) return;

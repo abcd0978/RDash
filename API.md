@@ -119,14 +119,14 @@ Server → client:
 | `rosout` | — | one `/rosout` message block (text) |
 | `diagnostics` | — | one DiagnosticArray block (text) |
 | `bw` | `topic` | one line of `rostopic bw` output (`average: 2.00KB/s`, …) |
-| `imgstream` | `topic` | JSON line: base64 JPEG frame |
-| `cloudstream` | `topic` | *binary frames* (PointCloud2 · livox_ros_driver2/CustomMsg → xyzc, subscribed via rosbridge) **[RB]** |
+| `imgstream` | `topic` | JSON line: base64 JPEG frame — CompressedImage(JPEG) via rosbridge **[RB]**, raw Image via the python bridge |
+| `cloudstream` | `topic`, `frame`=`1` (optional) | *binary frames* (PointCloud2 · livox_ros_driver2/CustomMsg → xyzc, subscribed via rosbridge) **[RB]**. With `frame=1`, a JSON line `{"frame": id}` precedes the binary frames whenever the cloud's `frame_id` changes |
 | `markerstream` | `topic` | JSON line: visualization_msgs Marker(Array) |
 | `geomstream` | `topic`, `type` | JSON line: LaserScan/Path/Odometry/Pose*/OccupancyGrid → markers |
-| `tfstream` | — | JSON line: TF frame transforms |
+| `tfstream` | — | JSON line: `{"frames": [{id, parent, p, q}]}` — /tf + /tf_static, poses relative to the tree root **[RB]** |
 | `urdfstream` | — | JSON line: URDF link visuals |
 | `annstream` | `topic` | JSON line: detections/annotations |
-| `caminfostream` | `topic` | JSON line: CameraInfo |
+| `caminfostream` | `topic` | JSON line: CameraInfo `{width, height, K, D, model, frame_id}` **[RB]** |
 | `imstream` | `topic` | JSON line: InteractiveMarker (bidirectional — use `feed`) |
 
 If a **[RB]** stream is requested while rosbridge is down, the server sends one

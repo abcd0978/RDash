@@ -34,6 +34,10 @@
   .connbadge.wait .dot { background:var(--yellow); animation:pulse 1s infinite; } .connbadge.wait { color:var(--yellow); }
   @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
   .icobtn { padding:2px 6px !important; }
+  .tbmenu { position:fixed; z-index:9500; display:flex; flex-direction:column; min-width:160px; padding:4px; background:var(--panel); border:1px solid var(--line); border-radius:6px; box-shadow:0 6px 20px rgba(0,0,0,.35); }
+  .tbmenu button { display:flex; justify-content:space-between; gap:14px; padding:5px 8px; background:none; border:0; border-radius:4px; color:var(--fg); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+  .tbmenu button:hover { background:var(--btn); color:var(--cyan); }
+  .tbmenu kbd { color:var(--dim); font:inherit; font-size:11px; }
   aside,main { overflow:auto; } aside { background:var(--panel); border-right:1px solid var(--line); }
   #right { border-right:none; border-left:1px solid var(--line); }
   .sec { padding:6px 10px; color:var(--dim); text-transform:uppercase; font-size:11px; letter-spacing:.06em; position:sticky; top:0; background:var(--panel); }
@@ -143,7 +147,6 @@
     <span class="s" id="counts"></span>
     <div class="tb" id="toolbar"></div>
     <span class="s" id="clock" title="wallclock · /clock 있으면 시뮬레이션 시각"></span>
-    <button id="wsbtn" title="도킹 워크스페이스 (여러 패널 동시)">▦ 워크스페이스</button>
     <button id="themebtn" class="icobtn" title="라이트/다크 테마 전환">🌙</button>
     <span class="connbadge wait" id="conn"><span class="dot"></span><span id="connlbl">연결 중…</span></span>
   </header>

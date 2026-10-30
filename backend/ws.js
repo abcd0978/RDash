@@ -3,7 +3,7 @@
 import { WebSocketServer } from 'ws';
 import { be } from './ros.js';
 import { pipeLines, pipeRtsp } from './http.js';
-import { rbTelemetryCore, rbEchoOff, rbCloudOff, rbPubLogOff, rbPubHistOff } from './telemetry.js';
+import { rbTelemetryCore, rbEchoOff, rbCloudOff, rbPubLogOff, rbPubHistOff, rbImgOff, rbCamInfoOff, rbTfOff } from './telemetry.js';
 
 export function attachWebSocket(server) {
   const wss = new WebSocketServer({ noServer: true });
@@ -41,12 +41,10 @@ function wsStart(ws, m) {
     bw: () => t && (child = pipeLines(be.bandwidth(t), txt)),   // 토픽 대역폭(rostopic bw) — 줄 단위
 
     markerstream: () => t && (child = pipeLines(be.markerBridge(t), txt)),
-    tfstream: () => (child = pipeLines(be.tfDump(), txt)),
     geomstream: () => t && (child = pipeLines(be.geomBridge(t, params.type || ''), txt)),
     urdfstream: () => (child = pipeLines(be.urdfBridge(), txt)),
     annstream: () => t && (child = pipeLines(be.imgAnnBridge(t), txt)),
-    caminfostream: () => t && (child = pipeLines(be.camInfoBridge(t), txt)),
-    imgstream: () => t && (child = pipeLines(be.imgBridge(t), txt)),
+    imgstream: () => t && (child = pipeLines(be.imgBridge(t), txt)),   // 비압축 Image 는 JPEG 로 바꿔야 해서 파이썬 브리지
     imstream: () => t && (child = pipeLines(be.imBridge(t), txt)),   // 인터랙티브 마커(양방향: feed→stdin)
     rtsp: () => params.url && (child = pipeRtsp(params.url, bin)),   // RTSP → fMP4 (브라우저 MSE 재생)
   };
@@ -62,7 +60,11 @@ function wsStart(ws, m) {
   else if (stream === 'rosout' || stream === 'diagnostics') off = rbEchoOff('/' + stream, txt);   // CLI echo 대신 rosbridge — 원격 백엔드엔 ROS CLI 가 없다
   else if (stream === 'publog') off = rbPubLogOff(txt);   // 로그 창의 토픽 발행 줄
   else if (stream === 'pubhist') { if (t) off = rbPubHistOff(t, txt); }   // 토픽 발행 이력 창
-  else if (stream === 'cloudstream') { if (t) off = rbCloudOff(t, bin); }   // rosbridge 구독 → 바이너리(원격 rosbridge 환경엔 파이썬 브리지가 못 돈다)
+  else if (stream === 'cloudstream') { if (t) off = rbCloudOff(t, bin, params.frame === '1' && txt); }   // rosbridge 구독 → 바이너리(원격 rosbridge 환경엔 파이썬 브리지가 못 돈다)
+  // 압축 영상·CameraInfo·TF 도 rosbridge 로 — 원격 백엔드(Windows 등)엔 rospy 가 없다
+  else if (stream === 'imgstream' && t && /compressed/i.test(t)) off = rbImgOff(t, txt);
+  else if (stream === 'caminfostream') { if (t) off = rbCamInfoOff(t, txt); }
+  else if (stream === 'tfstream') off = rbTfOff(txt);
   else if (map[stream]) map[stream]();
   return {
     off: () => { if (child) { try { child.kill(); } catch { /* */ } } if (off) { try { off(); } catch { /* */ } } },

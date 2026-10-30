@@ -17,6 +17,7 @@ export class RosbridgeClient {
     this.topicCbs = new Map();   // topic → Set(cb)
     this.topicTypes = new Map(); // topic → type (재연결 시 재구독하려면 타입을 기억해야 함)
     this.topicOpts = new Map();  // topic → subscribe 옵션(throttle_rate·queue_length) — 재구독 때도 같이 보낸다
+    this.lastMsg = new Map();    // topic → 마지막 메시지 — 이미 구독 중인 토픽에 늦게 붙은 cb 에 넘긴다 (latch 토픽은 다시 안 온다)
     this.svcCbs = new Map();     // id → resolve
     this.q = []; this._advertised = new Set(); this._t = null;
     this._ping = null;           // ping 인터벌 핸들
@@ -42,7 +43,7 @@ export class RosbridgeClient {
       if (this.ws !== sock) return;   // stale 소켓의 메시지는 무시
       this._aliveAt = Date.now();     // 어떤 메시지든 오면 상대가 살아있다는 증거
       let o; try { o = JSON.parse(typeof ev.data === 'string' ? ev.data : ev.data.toString()); } catch { return; }
-      if (o.op === 'publish') { const set = this.topicCbs.get(o.topic); if (set) for (const cb of set) cb(o.msg); }
+      if (o.op === 'publish') { const set = this.topicCbs.get(o.topic); if (set) { this.lastMsg.set(o.topic, o.msg); for (const cb of set) cb(o.msg); } }
       else if (o.op === 'service_response') { this._fails = 0; const cb = this.svcCbs.get(o.id); if (cb) { this.svcCbs.delete(o.id); cb(o.result === false ? null : (o.values || {})); } }
     });
     sock.addEventListener('close', () => {
@@ -89,7 +90,10 @@ export class RosbridgeClient {
     let set = this.topicCbs.get(topic);
     if (!set) { set = new Set(); this.topicCbs.set(topic, set); this.topicTypes.set(topic, type); this.topicOpts.set(topic, opts); this._send({ op: 'subscribe', topic, type: type || undefined, ...opts }); }   // type 도 기억 — 재연결 open 때 재구독하려면 필요
     set.add(cb);
-    return () => { const s = this.topicCbs.get(topic); if (s) { s.delete(cb); if (!s.size) { this.topicCbs.delete(topic); this.topicTypes.delete(topic); this.topicOpts.delete(topic); this._send({ op: 'unsubscribe', topic }); } } };
+    // 이미 받은 메시지가 있으면 늦게 붙은 cb 에도 한 번 — /tf_static·latch 된 CameraInfo 는 한 번만 발행되므로
+    const last = this.lastMsg.get(topic);
+    if (last !== undefined) setTimeout(() => { if (set.has(cb)) cb(last); }, 0);
+    return () => { const s = this.topicCbs.get(topic); if (s) { s.delete(cb); if (!s.size) { this.topicCbs.delete(topic); this.topicTypes.delete(topic); this.topicOpts.delete(topic); this.lastMsg.delete(topic); this._send({ op: 'unsubscribe', topic }); } } };
   }
 
   // 서비스 호출(rosapi 포함) → Promise<values|null>. 4s 타임아웃.

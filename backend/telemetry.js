@@ -1,6 +1,7 @@
 // rosbridge 클라이언트 · 텔레메트리 폴링 싱글톤 · 그래프 스냅샷 · echo.
 import { RosbridgeClient, msgToYaml, looseJson } from '../shared/rosbridge.js';
 import { cloudFrame } from '../shared/cloud.js';
+import { addTransforms, tfFrames } from '../shared/tf.js';
 import { be, VER } from './ros.js';
 import { sse } from './http.js';
 
@@ -362,8 +363,53 @@ export function rbPubHistOff(topic, send) {
 }
 // 클라우드 스트림(3D) — rosbridge 구독 → 바이너리 프레임(shared/cloud.js). PointCloud2·livox CustomMsg 를 메시지 모양으로 가린다.
 // 보기용이라 throttle_rate 로 5Hz 상한, queue_length 1 로 밀린 프레임은 버린다(프레임당 수 MB JSON).
-export function rbCloudOff(topic, sendBin) {
+// sendTxt 를 주면 frame_id 가 바뀔 때마다 {"frame": id} 한 줄을 먼저 보낸다 — 이미지 위 겹치기가 TF 를 찾을 때 쓴다.
+export function rbCloudOff(topic, sendBin, sendTxt = null) {
   rbEnsure();
-  const off = rb.subscribe(topic, '', (msg) => { const b = cloudFrame(msg); if (b) sendBin(b); }, { throttle_rate: 200, queue_length: 1 });
+  let frame = null;
+  const off = rb.subscribe(topic, '', (msg) => {
+    const id = (msg.header && msg.header.frame_id) || '';
+    if (sendTxt && id !== frame) {
+      frame = id;
+      sendTxt(JSON.stringify({ frame: id.replace(/^\//, '') }));
+    }
+    const b = cloudFrame(msg);
+    if (b) sendBin(b);
+  }, { throttle_rate: 200, queue_length: 1 });
   return () => off();
+}
+
+// 압축 영상 — rosbridge 는 uint8[] 을 base64 로 주니 그대로 한 줄 (img_bridge.py 와 같은 출력). JPEG 만 보낸다.
+export function rbImgOff(topic, send) {
+  rbEnsure();
+  const off = rb.subscribe(topic, 'sensor_msgs/CompressedImage', (msg) => {
+    const is_jpeg = /jpe?g/i.test(msg.format || 'jpeg');
+    if (is_jpeg && typeof msg.data === 'string') send(msg.data);
+  }, { throttle_rate: 66, queue_length: 1 });
+  return () => off();
+}
+
+// CameraInfo — caminfo_bridge.py 와 같은 JSON. ROS1 은 K/D, ROS2 는 k/d.
+export function rbCamInfoOff(topic, send) {
+  rbEnsure();
+  const off = rb.subscribe(topic, 'sensor_msgs/CameraInfo', (m) => {
+    send(JSON.stringify({ width: m.width, height: m.height, K: m.K || m.k || [], D: m.D || m.d || [],
+      model: m.distortion_model || '', frame_id: ((m.header && m.header.frame_id) || '').replace(/^\//, '') }));
+  }, { throttle_rate: 1000, queue_length: 1 });
+  return () => off();
+}
+
+// TF — /tf·/tf_static 을 모아 0.2초마다 {"frames": [...]} (tf_dump.py 와 같은 출력). 바뀐 게 없으면 안 보낸다.
+export function rbTfOff(send) {
+  rbEnsure();
+  const edges = new Map();
+  let is_dirty = false;
+  const on = (msg) => { addTransforms(edges, msg); is_dirty = true; };
+  const offs = ['/tf', '/tf_static'].map((t) => rb.subscribe(t, 'tf2_msgs/TFMessage', on));
+  const iv = setInterval(() => {
+    if (!is_dirty || !edges.size) return;
+    is_dirty = false;
+    send(JSON.stringify({ frames: tfFrames(edges) }));
+  }, 200);
+  return () => { clearInterval(iv); offs.forEach((o) => o()); };
 }

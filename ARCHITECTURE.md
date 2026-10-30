@@ -103,7 +103,6 @@ frontend/
       plotlab.js       #     multi-plot lab (derivative/integral/FFT/XY, bag load, pop-out via popup.html)
       image.js map.js inspect.js actions.js streams.js health.js bookmarks.js
       index.js         #     assembles the `Views` object the toolbar/keys dispatch into
-    workspace.js       #   docking tile-panel layout (also a module now — no globals)
     popup.html         #   standalone pop-out plot window (own SSE, own transforms)
 ```
 
