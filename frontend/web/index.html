@@ -13,7 +13,7 @@
           --cyan:#0e8393; --green:#2f9e50; --yellow:#a9790a; --red:#cf3a3a; --blue:#3a63c0; --mag:#9647ab; }
   * { box-sizing:border-box; }
   body { margin:0; font:13px/1.45 ui-monospace,Menlo,Consolas,monospace; background:var(--bg); color:var(--fg); height:100vh; overflow:hidden; }
-  #app { display:grid; grid-template-columns:260px 1fr 340px; grid-template-rows:28px 1fr; height:100vh; }
+  #app { display:grid; grid-template-columns:var(--lw,260px) 1fr var(--rw,340px); grid-template-rows:28px 1fr; height:100vh; }
   ::-webkit-scrollbar { width:6px; height:6px; background:transparent; }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background:transparent; }
   ::-webkit-scrollbar-thumb { background:rgba(128,128,128,.3); border-radius:3px; }
@@ -40,6 +40,9 @@
   .tbmenu kbd { color:var(--dim); font:inherit; font-size:11px; }
   aside,main { overflow:auto; } aside { background:var(--panel); border-right:1px solid var(--line); }
   #right { border-right:none; border-left:1px solid var(--line); }
+  #app.hide-left { --lw:0px; } #app.hide-right { --rw:0px; } #app.hide-left #side, #app.hide-right #right { overflow:hidden; border:none; }
+  .ptog { position:absolute; top:50%; transform:translateY(-50%); z-index:3; width:14px; height:44px; padding:0; background:var(--panel); border:1px solid var(--line); color:var(--dim); cursor:pointer; font-size:9px; } .ptog:hover { color:var(--fg); }
+  #togleft { left:0; border-left:none; border-radius:0 4px 4px 0; } #togright { right:0; border-right:none; border-radius:4px 0 0 4px; }
   .sec { padding:6px 10px; color:var(--dim); text-transform:uppercase; font-size:11px; letter-spacing:.06em; position:sticky; top:0; background:var(--panel); }
   .row { padding:3px 10px; cursor:pointer; display:flex; justify-content:space-between; gap:8px; white-space:nowrap; }
   .row:hover { background:var(--hover); } .row.sel { background:var(--sel); }
@@ -61,10 +64,11 @@
   .edge { stroke:#3a4658; stroke-width:1.2; marker-end:url(#arrow); }
   .edge.hi { stroke:var(--cyan); stroke-width:2; } .edge.hv:not(.hi) { stroke:var(--fg); } .edge.rel { stroke:var(--yellow); stroke-width:2; } .edge.hv.rel:not(.hi) { stroke:var(--yellow); }
   .elabel { fill:#9aa7b8; font-size:11px; font-weight:600; paint-order:stroke; stroke:#0d1116; stroke-width:3px; stroke-linejoin:round; } .elabel.hi { fill:var(--cyan); } .elabel.hv { font-size:13px; } .elabel.hv:not(.hi) { fill:var(--fg); } .elabel.rel { fill:var(--yellow); } .elabel.hv.rel:not(.hi) { fill:var(--yellow); }
-  .gnode { cursor:grab; } .gnode.dim text { opacity:.3; } .gnode.dim rect, .gnode.dim ellipse, .gnode.dim polygon { stroke-opacity:.3; } .gnode text { fill:var(--fg); font-size:11px; pointer-events:none; }
+  .gnode { cursor:grab; } .gnode.dim, .edge.dim, .elabel.dim { opacity:.08; } .gnode text { fill:var(--fg); font-size:11px; pointer-events:none; }
   .gnode.node rect { fill:var(--btn); stroke:#3a4658; rx:5; } .gnode.node.hi rect { stroke:var(--cyan); fill:var(--sel); } .gnode.node.rel-pub rect { stroke:var(--green); fill:var(--sel); } .gnode.node.rel-sub rect { stroke:var(--cyan); fill:var(--sel); }
   .gnode.topic ellipse { fill:#14202b; stroke:#3f5266; } .gnode.topic.hi ellipse { stroke:var(--cyan); fill:#1d2f3f; } .gnode.topic text { fill:var(--cyan); font-size:10px; }
   .gnode.service polygon { fill:#141d2b; stroke:var(--blue); } .gnode.service.hi polygon { fill:#1d2740; stroke:var(--cyan); } .gnode.service text { fill:var(--blue); font-size:10px; }
+  .gnode.group rect { fill:var(--btn); stroke:var(--dim); stroke-dasharray:4 3; rx:9; } .gnode.group text { fill:var(--dim); }
   .gnode.action polygon { fill:#231a2b; stroke:var(--mag); } .gnode.action.hi polygon { fill:#2e2140; stroke:var(--cyan); } .gnode.action text { fill:var(--mag); font-size:10px; }
   /* 라이트 테마에서 그래프가 흰 배경에 자연스럽게 — 어두운 채움/후광을 밝게 */
   :root[data-theme="light"] .edge { stroke:#9aa7b8; } :root[data-theme="light"] .elabel { stroke:#fff; }
@@ -153,7 +157,8 @@
   <aside id="side"></aside>
   <main>
     <svg id="graph"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#3a4658"/></marker></defs><g id="edges"></g><g id="nodes"></g></svg>
-    <div class="legend">■ 노드 · ⬭ 토픽 · ◆ 서비스 · ⬡ 액션 — 드래그 이동 · 클릭 강조 · 초록=발행 청록=구독 파랑=서비스 보라=액션 · 노드모드 숫자=토픽 수</div>
+    <button id="togleft" class="ptog" title="왼쪽 패널 접기/펴기">◀</button><button id="togright" class="ptog" title="오른쪽 패널 접기/펴기">▶</button>
+    <div class="legend">■ 노드 · ⬭ 토픽 · ◆ 서비스 · ⬡ 액션 — 드래그 이동 · 클릭 강조 · 그룹 더블클릭 펼침/접기 · 초록=발행 청록=구독 파랑=서비스 보라=액션 · 노드모드 숫자=토픽 수</div>
   </main>
   <aside id="right" class="notopic">
     <div class="sec">선택 값</div>

@@ -5,8 +5,8 @@ import { $, el, api } from './lib/dom.js';
 import { openStream } from './lib/stream.js';
 import { state } from './lib/state.js';
 import { ensureClock } from './lib/clock.js';
-import { closeModal } from './lib/modal.js';
-import { render, tick, paint, gview, applyGView } from './views/graph.js';
+import { closeModal, getActiveModal } from './lib/modal.js';
+import { render, tick, paint, gview, applyGView, clearGraphHi } from './views/graph.js';
 import { Views } from './views/index.js';
 import { renderValActs } from './panels/value.js';
 
@@ -65,7 +65,15 @@ document.addEventListener('mousedown', (e) => {
 
 window.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
-  if (e.key === 'Escape') { closeMenu(); closeModal(); return; }
+  if (e.key === 'Escape') {
+    closeMenu();
+    if (getActiveModal()) {
+      closeModal();
+    } else {
+      clearGraphHi();
+    }
+    return;
+  }
   const t = TOOLS.find((x) => x[0] === e.key);
   if (t) { t[2](); return; }
   if (!state.selItem) return;
@@ -95,6 +103,19 @@ window.addEventListener('resize', paint);
   window.addEventListener('mouseup', () => { if (pan) { pan = null; svg.style.cursor = ''; } });
   svg.addEventListener('mousemove', (e) => { if (!pan) return; gview.ox += e.clientX - pan.x; gview.oy += e.clientY - pan.y; pan = { x: e.clientX, y: e.clientY }; applyGView(); });
 })();
+
+// 좌·우 패널 접기/펴기.
+for (const [id, cls, open, shut] of [['#togleft', 'hide-left', '◀', '▶'], ['#togright', 'hide-right', '▶', '◀']]) {
+  const b = $(id);
+  b.onclick = () => {
+    const is_hidden = $('#app').classList.toggle(cls);
+    if (is_hidden) {
+      b.textContent = shut;
+    } else {
+      b.textContent = open;
+    }
+  };
+}
 
 requestAnimationFrame(tick);
 

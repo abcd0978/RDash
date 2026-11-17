@@ -6,6 +6,8 @@ import { wsEverOpen } from '../lib/stream.js';
 import { renderInfo } from './info.js';
 import { selectTopic, resetSeriesForPick, renderValActs } from './value.js';
 
+const SCROLL_MS = 120;              // 트리 자동 스크롤 시간(ms)
+let scrollRun = 0;                 // 진행 중인 트리 스크롤 — 새로 시작하면 이전 것은 멈춤
 const treeCollapsed = new Set();   // 접힌 경로(kind\0/a/b) — 렌더 사이 유지. kind\0 = 섹션 전체.
 
 const toggleCollapse = (key) => { treeCollapsed.has(key) ? treeCollapsed.delete(key) : treeCollapsed.add(key); renderSidebar(); };
@@ -111,11 +113,34 @@ export function renderSidebar() {
 }
 
 export function onPick(it) {
+  state.hiOff = false;
   state.sel = it.name;
   state.selItem = it;
-  renderSidebar();
+  revealInTree(it);
   if (it.kind === 'topic') selectTopic(it.name);
   else resetSeriesForPick(it);
   renderInfo(it);
   renderValActs();
+}
+
+// 선택 항목을 트리에서 보이게 — 섹션·상위 경로를 펼치고, 화면 밖이면 빠르게 스크롤해 가운데로.
+export function revealInTree(it) {
+  treeCollapsed.delete(it.kind + '\0');
+  const segs = it.name.replace(/^\//, '').split('/');
+  let acc = '';
+  for (const seg of segs.slice(0, -1)) { acc += '/' + seg; treeCollapsed.delete(it.kind + '\0' + acc); }
+  renderSidebar();
+  const side = $('#side'), row = side.querySelector('.row.sel');
+  if (!row) return;
+  const sr = side.getBoundingClientRect(), rr = row.getBoundingClientRect();
+  const is_visible = rr.top >= sr.top + rr.height && rr.bottom <= sr.bottom;
+  if (is_visible) return;
+  const from = side.scrollTop, to = from + (rr.top - sr.top) - side.clientHeight / 2 + rr.height / 2, t0 = performance.now(), run = ++scrollRun;
+  const step = (now) => {
+    if (run !== scrollRun) return;
+    const k = Math.min(1, (now - t0) / SCROLL_MS);
+    side.scrollTop = from + (to - from) * (1 - (1 - k) ** 3);
+    if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }

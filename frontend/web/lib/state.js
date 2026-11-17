@@ -7,6 +7,7 @@ export const state = {
   ver: '?',
   sel: null,
   selItem: null,
+  hiOff: false,     // 빈 곳 클릭·Esc 로 그래프 강조만 끔(선택은 유지)
   marked: new Set(),
   hideAnon: true,   // 트리뷰어: CLI/도구 익명 노드·서비스·토픽(ros_tui*, rostopic_* 등) 숨김(기본)
 };

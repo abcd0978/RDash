@@ -20,6 +20,7 @@ export function nodeTopics(node) {
 
 // 파라미터 현재값 — 선택 시 1회 조회(ROS1 rosparam get). 캐시로 텔레메트리 갱신마다 재요청 방지.
 let paramVal = { name: null, text: '' };
+const foldedLists = new Set();   // 접은 목록 라벨 — 텔레메트리로 다시 그려도 유지
 
 export function fetchParamVal(name) {
   paramVal = { name, text: '조회 중…' };
@@ -36,8 +37,22 @@ export function renderInfo(it) {
   if (!it) return;
   const line = (label, val, cls) => el('div', { class: 'irow' }, el('span', { class: 'ilabel' }, label), el('span', { class: cls || '' }, val));
   const list = (label, arr, empty, hoverKind) => {
-    const wrap = el('div', { class: 'ilist' });
-    wrap.append(el('span', { class: 'ilabel' }, `${label} (${arr.length})`));
+    const wrap = el('div', { class: 'ilist' }), is_folded = foldedLists.has(label);
+    let caret = '▾';
+    if (is_folded) {
+      caret = '▸';
+    }
+    const head = el('span', { class: 'ilabel', style: 'cursor:pointer' }, el('span', { class: 'tcaret' }, caret), `${label} (${arr.length})`);
+    head.onclick = () => {
+      if (is_folded) {
+        foldedLists.delete(label);
+      } else {
+        foldedLists.add(label);
+      }
+      renderInfo(it);
+    };
+    wrap.append(head);
+    if (is_folded) return wrap;
     if (!arr.length) wrap.append(el('div', { class: 'hint', style: 'padding-left:8px' }, empty));
     else arr.forEach((n) => {
       const r = el('div', { class: 'ilink', style: 'padding-left:8px' }, n);
@@ -58,6 +73,10 @@ export function renderInfo(it) {
     box.append(line('노드', it.name, 'imono'));
     box.append(list('발행 Publications', nt.pubs, '없음', 'topic'));
     box.append(list('구독 Subscriptions', nt.subs, '없음', 'topic'));
+    const svcs = state.items.filter((i) => i.kind === 'service' && (i.server || []).some((s) => nodeName(s) === it.name)).map((i) => i.name).sort();
+    const params = state.items.filter((i) => i.kind === 'param' && i.name.startsWith(it.name + '/')).map((i) => i.name).sort();
+    box.append(list('서비스 Services', svcs, '없음', 'node'));
+    box.append(list('파라미터 Params', params, '없음'));
   } else if (it.kind === 'service') {
     const s = byName(it.name) || it;
     box.append(line('서비스', it.name, 'imono'));

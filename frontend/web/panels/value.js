@@ -6,7 +6,7 @@ import { openStream, isCloudType } from '../lib/stream.js';
 import { state, byName } from '../lib/state.js';
 import { toast } from '../lib/modal.js';
 import { kindIcon, renderInfo } from './info.js';
-import { renderSidebar } from './sidebar.js';
+import { renderSidebar, revealInTree } from './sidebar.js';
 import { Views } from '../views/index.js';
 
 let echoES = null, series = {}, order = [], picked = new Set(), t0 = Date.now();
@@ -128,7 +128,7 @@ export function selectTopic(name) {
   $('#valtitle').textContent = `${kindIcon('topic')} ${name}`;
   $('#right').classList.remove('notopic');
   state.sel = name;
-  renderSidebar();
+  revealInTree(byName(name) || { kind: 'topic', name });
   renderValActs();
   renderInfo(byName(name) || { kind: 'topic', name });
   stopEcho();
@@ -176,7 +176,6 @@ export function renderValActs() {
   if (it.kind === 'service') add('call', () => Views.service(it));
   if (it.kind === 'param') add('set', () => Views.setparam(it));
   if (it.kind === 'node') {
-    add('params', () => Views.params(it));
     add('kill', () => post('/api/killnode', { name: it.name }).then((r) => toast(r.out)));
     add('restart', () => post('/api/restart', { name: it.name }).then((r) => toast(r.out)));
     add('lifecycle', () => Views.lifecycle(it));
