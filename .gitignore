@@ -8,3 +8,7 @@ ROBOTICS_ROADMAP.md
 # 파이썬 바이트코드
 __pycache__/
 *.pyc
+
+# 리눅스 패키지
+*.deb
+dist/
