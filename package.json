@@ -1,6 +1,6 @@
 {
   "name": "rdash",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "RDash — a terminal dashboard (TUI) for browsing ROS topics/services/params/nodes with live values. ROS1 & ROS2, built with React Ink.",
   "type": "module",
   "bin": {
