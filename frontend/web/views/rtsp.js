@@ -8,6 +8,7 @@ import { projectCloud, poseOf, isLinked, rangeColor } from '../lib/project.js';
 
 const OVERLAY_MS = 50;   // 겹치기 다시 그리는 주기
 const ICE_WAIT_MS = 2000;   // ICE 후보 모으기 최대 대기
+const KEEP_VISIBLE_PX = 40;   // 창 밖으로 끌어도 화면에 남기는 최소 폭
 
 const CFG = 'rdash.rtsp.cfg';
 let panel = null;   // 싱글톤 — 뷰 전환해도 상주
@@ -169,7 +170,8 @@ function build() {
   const resize = el('div', { style: 'position:absolute;right:0;bottom:0;width:14px;height:14px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,var(--dim) 50%)' });
   vidWrap.append(resize);
 
-  const p = el('div', { style: `position:fixed;z-index:9000;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.4);overflow:hidden;left:${cfg.x || (window.innerWidth - cfg.w - 20)}px;top:${cfg.y || (window.innerHeight - cfg.h - 20)}px;width:${cfg.w}px;height:${cfg.h}px` },
+  const [x0, y0] = clampPos(cfg.x || (window.innerWidth - cfg.w - 20), cfg.y || (window.innerHeight - cfg.h - 20), cfg.w);
+  const p = el('div', { style: `position:fixed;z-index:9000;display:flex;flex-direction:column;background:var(--bg);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.4);overflow:hidden;left:${x0}px;top:${y0}px;width:${cfg.w}px;height:${cfg.h}px` },
     header, cfgPanel, vidWrap);
 
   // ── 드래그 이동 ──
@@ -204,10 +206,18 @@ function drag(handle, elm, onEnd) {
   handle.addEventListener('mousedown', (e) => {
     e.preventDefault();
     const sx = e.clientX, sy = e.clientY, ox = elm.offsetLeft, oy = elm.offsetTop;
-    const mv = (ev) => { elm.style.left = ox + (ev.clientX - sx) + 'px'; elm.style.top = oy + (ev.clientY - sy) + 'px'; };
+    const mv = (ev) => {
+      const [x, y] = clampPos(ox + (ev.clientX - sx), oy + (ev.clientY - sy), elm.offsetWidth);
+      elm.style.left = x + 'px'; elm.style.top = y + 'px';
+    };
     const up = () => { document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); onEnd(elm.offsetLeft, elm.offsetTop); };
     document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
   });
+}
+
+// 제목줄이 화면 안에 남도록 위치 제한
+function clampPos(x, y, w) {
+  return [Math.min(Math.max(x, KEEP_VISIBLE_PX - w), window.innerWidth - KEEP_VISIBLE_PX), Math.min(Math.max(y, 0), window.innerHeight - KEEP_VISIBLE_PX)];
 }
 
 function resizeDrag(handle, elm, onEnd) {
