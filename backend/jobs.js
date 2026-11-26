@@ -18,16 +18,23 @@ export function splitLog(s) {   // export = test/test_joblog.mjs 가 검증한�
 // ── 잡(Jobs) 레지스트리 — 웹에서 띄운 프로세스(북마크·rosbag·액션) 추적 ──
 let jobSeq = 0;
 export const jobs = new Map();   // id → {id,label,pid,status,log[]}
-export function spawnJob(label, cmd) {
+// 프로세스 없이 로그만 쌓는 잡 — 원격(ssh) 작업용, 상태는 호출자가 rec.status 로 정한다
+export function logJob(label) {
   const id = ++jobSeq;
+  const rec = { id, label, pid: null, status: 'run', log: [], child: null };
+  rec.push = (s) => { for (const ln of splitLog(s)) { rec.log.push(ln); if (rec.log.length > 400) rec.log.shift(); } };
+  jobs.set(id, rec);
+  return rec;
+}
+export function spawnJob(label, cmd) {
+  const rec = logJob(label);
   const child = rosSpawn(cmd, undefined, true);
-  const rec = { id, label, pid: child.pid, status: 'run', log: [], child };
-  const push = (s) => { for (const ln of splitLog(s)) { rec.log.push(ln); if (rec.log.length > 400) rec.log.shift(); } };
-  if (child.stdout) child.stdout.on('data', (d) => push(d.toString()));
-  if (child.stderr) child.stderr.on('data', (d) => push(d.toString()));
+  rec.child = child;
+  rec.pid = child.pid;
+  if (child.stdout) child.stdout.on('data', (d) => rec.push(d.toString()));
+  if (child.stderr) child.stderr.on('data', (d) => rec.push(d.toString()));
   child.on('close', (code) => { rec.status = code ? 'error' : 'done'; });
   child.on('error', () => { rec.status = 'error'; });
-  jobs.set(id, rec);
   return rec;
 }
 export function jobView(r) {
@@ -41,6 +48,10 @@ const KILL_GRACE_MS = 6000;
 export function killJob(id) {
   const r = jobs.get(id);
   if (!r) return null;
+  const is_remote = !r.child;
+  if (is_remote) {
+    return r;
+  }
   r.status = 'stopping';
   const force = setTimeout(() => { if (jobs.has(id) && r.child.exitCode == null) { try { process.kill(-r.child.pid, 'SIGKILL'); } catch { try { r.child.kill('SIGKILL'); } catch { /* */ } } } }, KILL_GRACE_MS);
   r.child.once('close', () => { clearTimeout(force); r.status = 'killed'; setTimeout(() => jobs.delete(id), 500); });

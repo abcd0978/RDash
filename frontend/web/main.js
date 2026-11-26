@@ -26,7 +26,7 @@ const GROUPS = [
   ['보기', [['I', '🖼 Cam', () => Views.image()], ['V', '📺 RTSP', () => Views.rtsp()], ['C', '🧊 3D', () => Views.cloud()], ['M', '🗺 Map', () => Views.map()], ['t', 'TF', () => Views.tftree()], ['E', '📈 PlotLab', () => Views.plotlab()]]],
   ['상태', [['O', '개요', () => Views.overview()], ['H', '🩺 Doctor', () => Views.doctor()], ['v', '진단', () => Views.diag()], ['P', '📊 프로세스', () => Views.procmon()], ['L', '로그', () => Views.log()]]],
   ['기록', [['K', '📌 Baseline', () => Views.baseline()], ['A', '🔴 Trigger', () => Views.trigger()], ['b', '북마크', () => Views.bookmarks()]]],
-  ['조작', [['g', '🎮 Teleop', () => Views.teleop()], ['J', 'Jobs', () => Views.jobs()]]],
+  ['조작', [['g', '🎮 Teleop', () => Views.teleop()], ['J', 'Jobs', () => Views.jobs()], ['D', '📦 deb 설치', () => Views.deploy()]]],
   ['설정', [['W', '⚙ 오버레이', () => Views.overlays()], ['R', '🔌 rosbridge', () => Views.rosbridge()]]],
 ];
 const TOOLS = GROUPS.flatMap(([, items]) => items);

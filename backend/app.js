@@ -9,9 +9,12 @@ import inspectRoutes from './routes/inspect.js';
 import actionRoutes from './routes/actions.js';
 import jobRoutes from './routes/jobs.js';
 import configRoutes from './routes/config.js';
+import deployRoutes from './routes/deploy.js';
 
 export const app = express();
 const DAGRE_DIST = dirname(createRequire(import.meta.url).resolve('@dagrejs/dagre'));
+
+app.use(deployRoutes);   // 원본 바이트를 받으므로 아래 json 파서보다 먼저
 
 // readBody() 원본은 Content-Type 을 안 보고 무조건 JSON 파싱을 시도했고, 실패하면 {} 로 넘어갔다.
 // type:()=>true 로 그 동작을 재현하고, 파싱 실패는 다음 에러 미들웨어에서 {} 로 흡수한다.
