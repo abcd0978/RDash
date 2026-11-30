@@ -6,16 +6,24 @@ import { existsSync, mkdirSync, writeFileSync, unlinkSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
 import { spawn, execFileSync } from 'child_process';
+import { connect } from 'net';
 
 const MTX_VERSION = 'v1.21.3';
 const MTX_DIR = join(homedir(), '.rdash', 'mediamtx', MTX_VERSION);
 const MTX_API = 'http://127.0.0.1:9997';
 const MTX_WEBRTC = 'http://127.0.0.1:8889';
 const MTX_START_TIMEOUT_MS = 5000;
+const MTX_RTSP = '127.0.0.1:18554';
+const DESCRIBE_TIMEOUT_MS = 3000;
+// 브라우저 WebRTC 가 H.265 를 못 그리므로 H.264 로 바꿔 mediamtx 에 다시 넣는다
+const TRANSCODE_ARGS = '-an -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p';
+const TRANSCODE_START_TIMEOUT = '20s';   // ffmpeg 접속·분석·첫 키프레임까지
 const MTX_CONFIG = `logLevel: warn
 api: yes
 apiAddress: 127.0.0.1:9997
-rtsp: no
+rtsp: yes
+rtspAddress: ${MTX_RTSP}
+rtspTransports: [tcp]
 rtmp: no
 hls: no
 srt: no
@@ -64,8 +72,20 @@ async function isApiUp() {
   }
 }
 
+// 예전 설정(rtsp: no)으로 이미 떠 있는 mediamtx 도 변환 경로를 받을 수 있게 한다
+async function enableRtsp() {
+  await fetch(`${MTX_API}/v3/config/global/patch`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rtsp: true, rtspAddress: MTX_RTSP, rtspTransports: ['tcp'] }),
+  });
+}
+
 async function start() {
-  if (await isApiUp()) return;
+  if (await isApiUp()) {
+    await enableRtsp();
+    return;
+  }
   if (!existsSync(binPath())) await download();
   writeFileSync(join(MTX_DIR, 'rdash.yml'), MTX_CONFIG);
   const child = spawn(binPath(), ['rdash.yml'], { cwd: MTX_DIR, stdio: 'ignore' });
@@ -78,16 +98,54 @@ async function start() {
   throw new Error('mediamtx 가 뜨지 않았습니다');
 }
 
+// DESCRIBE 만 보내 코덱을 본다 — SETUP 을 안 하므로 클라이언트 하나만 받는 카메라도 자리를 차지하지 않는다
+function describeCodec(url) {
+  return new Promise((resolve) => {
+    const u = new URL(url);
+    let port = 554;
+    if (u.port) {
+      port = Number(u.port);
+    }
+    let auth = '';
+    if (u.username) {
+      const cred = Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64');
+      auth = `Authorization: Basic ${cred}\r\n`;
+    }
+    const sock = connect(port, u.hostname);
+    let reply = '';
+    const done = (codec) => { sock.destroy(); resolve(codec); };
+    sock.setTimeout(DESCRIBE_TIMEOUT_MS, () => done(null));
+    sock.on('error', () => done(null));
+    sock.on('connect', () => sock.write(`DESCRIBE ${url} RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n${auth}\r\n`));
+    sock.on('data', (d) => {
+      reply += d.toString();
+      const m = reply.match(/a=rtpmap:\d+ (H26[45])\//i);
+      if (m) done(m[1].toUpperCase());
+    });
+  });
+}
+
 // RTSP 주소마다 mediamtx 경로 하나 — 보는 사람이 있을 때만 RTSP 를 당긴다(sourceOnDemand).
 // 전송은 mediamtx 기본(UDP 먼저, 안 오면 TCP). TCP 는 끊긴 줄 모르는 연결이 남으면 공유 파이프라인 RTSP 서버 전체를 막는다.
 async function ensurePath(url) {
-  const name = 'r' + createHash('sha1').update(url).digest('hex').slice(0, 12);
+  const hash = createHash('sha1').update(url).digest('hex').slice(0, 12);
+  let name = 'r' + hash;
+  let conf = { source: url, sourceOnDemand: true };
+  const is_h265 = (await describeCodec(url)) === 'H265';
+  if (is_h265) {
+    name = 't' + hash;
+    conf = {
+      runOnDemand: `ffmpeg -hide_banner -loglevel error -rtsp_transport tcp -analyzeduration 1000000 -i ${url} ${TRANSCODE_ARGS} -f rtsp -rtsp_transport tcp rtsp://${MTX_RTSP}/$MTX_PATH`,
+      runOnDemandRestart: true,
+      runOnDemandStartTimeout: TRANSCODE_START_TIMEOUT,
+    };
+  }
   const is_known = (await fetch(`${MTX_API}/v3/config/paths/get/${name}`)).ok;
   if (!is_known) {
     const res = await fetch(`${MTX_API}/v3/config/paths/add/${name}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source: url, sourceOnDemand: true }),
+      body: JSON.stringify(conf),
     });
     if (!res.ok) throw new Error(`mediamtx 경로 추가 실패: ${await res.text()}`);
   }
